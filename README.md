@@ -1,17 +1,17 @@
-# Shoot The Enemy — Neon Edition
+# Shoot The Enemy — Arcade
 
-A browser-based arcade game built around the HTML canvas. Players click moving raven sprites to score points while avoiding missed targets.
+A full-screen canvas arcade game. Hit moving targets, build your score and avoid letting a target escape.
 
-## Gameplay
+## Features
 
-- Moving raven sprites are rendered on a canvas.
-- Clicking a target earns points.
-- Missing a target ends the current round.
-- A restart control begins another round.
+- Animated moving targets, collision detection and particle effects.
+- Score tracking and restart flow.
+- Pointer input for mouse, touch and stylus.
+- Canvas resizing when the viewport changes.
+- Responsive HUD and mobile-friendly full-screen layout.
+- No build step or backend required.
 
 ## Run locally
-
-No build step or package installation is required.
 
 ```bash
 git clone https://github.com/harshit2k9/Shoot-The-Enemy-2D-Game-Collision-Engine.git
@@ -19,29 +19,22 @@ cd Shoot-The-Enemy-2D-Game-Collision-Engine
 python -m http.server 8000
 ```
 
-Open `http://localhost:8000` in a modern browser.
+Open http://localhost:8000.
 
-## Implementation overview
+## GitHub Pages
 
-- `index.html` — canvas elements and application entry points.
-- `script.js` — animation loop, target entities, colour-based hit detection, particle effects, scoring and restart flow.
-- `style.css` — full-screen presentation and game controls.
+A GitHub Actions workflow publishes the repository root on pushes to `main`. Select **GitHub Actions** in Settings → Pages.
 
-## Assets and runtime requirements
+## Assets
 
-The game currently loads sprite sheets and an audio effect from an external asset host. An internet connection is therefore required for those resources. If the host changes or becomes unavailable, the assets will need to be replaced or hosted locally. Verify asset ownership and usage permissions before redistributing them.
+The game currently loads sprite sheets and an audio effect from an external asset host. An internet connection is required for those assets. Their availability and usage permissions are controlled by that host; replace them with locally hosted, appropriately licensed assets before relying on long-term availability.
 
-## Known limitations
+## Files
 
-- No server-side component or persistent leaderboard.
-- No automated test suite.
-- No dedicated mobile/touch control layer.
-- External asset availability affects the experience.
-
-## Manual verification
-
-Test target hit detection, missed-target behavior, score updates, animation stability and restart behavior after each gameplay change.
+- `index.html` — canvas and application shell.
+- `style.css` — full-screen responsive styling.
+- `script.js` — animation, target lifecycle, collision detection and scoring.
 
 ## License
 
-No license is currently declared.
+No license is declared.
