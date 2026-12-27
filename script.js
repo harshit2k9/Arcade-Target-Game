@@ -1,240 +1,158 @@
-window.addEventListener('load', function() {
-  const canvas = document.getElementById('canvas1');
+(() => {
+  const canvas = document.getElementById('gameCanvas');
   const ctx = canvas.getContext('2d');
-  canvas.width = window.innerWidth;
-  canvas.height = window.innerHeight;
-  
-  const collisionCanvas = document.getElementById('collisionCanvas');
-  const collisionCtx = collisionCanvas.getContext('2d');
-  collisionCanvas.width = window.innerWidth;
-  collisionCanvas.height = window.innerHeight;
+  const frame = document.getElementById('gameFrame');
+  const $ = id => document.getElementById(id);
+  const ui = {
+    score: $('scoreValue'), best: $('bestValue'), hits: $('hitsValue'), missed: $('missedValue'),
+    overlay: $('gameOverlay'), final: $('finalScore'), hint: $('canvasHint'),
+    pause: $('pauseButton')
+  };
+  const ravenImage = new Image();
+  ravenImage.src = 'https://frankslaboratory.co.uk/downloads/raven.png';
+  const boomImage = new Image();
+  boomImage.src = 'https://frankslaboratory.co.uk/downloads/boom.png';
+  let audioEnabled = true;
+  let audioContext = null;
+  let width = 0, height = 0, dpr = 1;
+  let score = 0, hits = 0, missed = 0, best = Number(localStorage.getItem('shoot-enemy-best') || 0);
+  let targets = [], particles = [], bursts = [];
+  let elapsed = 0, spawnClock = 0, lastTime = 0;
+  let running = true, gameOver = false, hasPlayed = false;
+  const rand = (min, max) => Math.random() * (max - min) + min;
+  const pad = n => String(n).padStart(3, '0');
 
-  let score = 0;
-  let gameOver = false;
-  ctx.font = '40px system-ui, sans-serif';
+  function resize() {
+    const rect = frame.getBoundingClientRect();
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    width = Math.max(1, rect.width); height = Math.max(1, rect.height);
+    canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    targets.forEach(t => { t.y = Math.min(t.y, Math.max(8, height - t.h - 8)); });
+  }
+  new ResizeObserver(resize).observe(frame);
+  window.addEventListener('orientationchange', () => setTimeout(resize, 120));
 
-  let timeToNextRaven = 0;
-  let ravenInterval = 500;
-  let lastTime = 0;
-
-  let ravens = [];
-  class Raven {
+  function updateHud() {
+    ui.score.textContent = pad(score); ui.best.textContent = pad(best);
+    ui.hits.textContent = pad(hits); ui.missed.textContent = String(missed).padStart(2, '0');
+  }
+  function playPop() {
+    if (!audioEnabled) return;
+    try {
+      audioContext ||= new (window.AudioContext || window.webkitAudioContext)();
+      if (audioContext.state === 'suspended') audioContext.resume();
+      const osc = audioContext.createOscillator(), gain = audioContext.createGain();
+      osc.type = 'sine'; osc.frequency.setValueAtTime(620, audioContext.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(180, audioContext.currentTime + .11);
+      gain.gain.setValueAtTime(.09, audioContext.currentTime);
+      gain.gain.exponentialRampToValueAtTime(.001, audioContext.currentTime + .12);
+      osc.connect(gain); gain.connect(audioContext.destination); osc.start(); osc.stop(audioContext.currentTime + .13);
+    } catch (_) {}
+  }
+  class Target {
     constructor() {
-      this.spriteWidth = 271;
-      this.spriteHeight = 194;
-      this.sizeModifier = Math.random() * 0.6 + 0.4;
-      this.width = this.spriteWidth * this.sizeModifier;
-      this.height = this.spriteHeight * this.sizeModifier;
-      this.x = canvas.width;
-      this.y = Math.random() * (canvas.height - this.height);
-      this.directionX = Math.random() * 5 + 3;
-      this.directionY = Math.random() * 5 - 2.5;
-      this.markedForDeletion = false;
-      this.image = new Image();
-      this.image.src = 'https://frankslaboratory.co.uk/downloads/raven.png';
-      this.frame = 0;
-      this.maxFrame = 4;
-      this.timeSinceFlap = 0;
-      this.flapInterval = Math.random() * 50 + 50;
-      this.randomColors = [Math.floor(Math.random() * 255), Math.floor(Math.random() * 255), Math.floor(Math.random() * 255)];
-      this.color = 'rgb(' + this.randomColors[0] + ',' + this.randomColors[1] + ',' + this.randomColors[2] + ')';
-      this.hasTrail = Math.random() > 0.7;
+      this.scale = rand(.42, .78);
+      this.w = 271 * this.scale; this.h = 194 * this.scale;
+      this.x = width + this.w; this.y = rand(12, Math.max(13, height - this.h - 12));
+      this.speed = rand(2.2, 4.1) * (1 + Math.min(score, 35) * .018);
+      this.vy = rand(-1.3, 1.3); this.frame = 0; this.flap = 0;
+      this.color = `hsl(${Math.floor(rand(0,360))} 75% 65%)`;
+      this.alive = true;
     }
-    update(deltatime) {
-      if (this.y < 0 || this.y > canvas.height - this.height) {
-        this.directionY = this.directionY * -1;
-      }
-      this.x -= this.directionX;
-      this.y += this.directionY;
-      if (this.x < 0 - this.width) this.markedForDeletion = true;
-      this.timeSinceFlap += deltatime;
-      if (this.timeSinceFlap > this.flapInterval) {
-        if (this.frame > this.maxFrame) this.frame = 0;
-        else this.frame++;
-        this.timeSinceFlap = 0;
-        if (this.hasTrail) {
-          for (let i = 0; i < 3; i++) {
-            particles.push(new Particle(this.x, this.y, this.width, this.color));
-          }
-        }
-      }
-      if (this.x < 0 - this.width) gameOver = true;
+    update(dt) {
+      this.x -= this.speed * dt * .06; this.y += this.vy * dt * .06;
+      if (this.y < 6 || this.y + this.h > height - 6) this.vy *= -1;
+      this.flap += dt; if (this.flap > 95) { this.frame = (this.frame + 1) % 5; this.flap = 0; }
+      if (this.x + this.w < 0) { this.alive = false; missed++; endGame(); updateHud(); }
     }
     draw() {
-      collisionCtx.fillStyle = this.color;
-      collisionCtx.fillRect(this.x, this.y, this.width, this.height);
-      ctx.drawImage(this.image, this.frame * this.spriteWidth, 0, this.spriteWidth, this.spriteHeight, this.x, this.y, this.width, this.height);
-    }
-  }
-
-  let explosions = [];
-  class Explosion {
-    constructor(x, y, size) {
-      this.image = new Image();
-      this.image.src = 'https://frankslaboratory.co.uk/downloads/boom.png';
-      this.spriteWidth = 200;
-      this.spriteHeight = 179;
-      this.size = size;
-      this.x = x;
-      this.y = y;
-      this.frame = 0;
-      this.sound = new Audio();
-      this.sound.src = 'https://frankslaboratory.co.uk/downloads/boom.wav';
-      this.timeSinceLastFrame = 0;
-      this.frameInterval = 150;
-      this.markedForDeletion = false;
-    }
-    update(deltatime) {
-      if (this.frame === 0) {
-        this.sound.currentTime = 0;
-        this.sound.play().catch(() => {}); // Catch play errors safely
-      }
-      this.timeSinceLastFrame += deltatime;
-      if (this.timeSinceLastFrame > this.frameInterval) {
-        this.frame++;
-        this.timeSinceLastFrame = 0;
-        if (this.frame > 5) this.markedForDeletion = true;
+      if (ravenImage.complete && ravenImage.naturalWidth) {
+        ctx.drawImage(ravenImage, this.frame * 271, 0, 271, 194, this.x, this.y, this.w, this.h);
+      } else {
+        ctx.fillStyle = this.color; ctx.beginPath(); ctx.ellipse(this.x+this.w/2,this.y+this.h/2,this.w*.42,this.h*.3,0,0,Math.PI*2); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(this.x+this.w*.68,this.y+this.h*.39,3,0,Math.PI*2); ctx.fill();
       }
     }
-    draw() {
-      ctx.drawImage(this.image, this.frame * this.spriteWidth, 0, this.spriteWidth, this.spriteHeight, this.x, this.y - this.size / 4, this.size, this.size);
-    }
   }
-
-  let particles = [];
-  class Particle {
-    constructor(x, y, size, color) {
-      this.size = size;
-      this.x = x + this.size / 2 + Math.random() * 40 - 20;
-      this.y = y + this.size / 3 + Math.random() * 40 - 20;
-      this.radius = Math.random() * this.size / 12;
-      this.maxRadius = Math.random() * 15 + 25;
-      this.markedForDeletion = false;
-      this.speedX = Math.random() * 1 + 0.5;
-      this.color = color;
-    }
-    update() {
-      this.x += this.speedX;
-      this.radius += 0.25;
-      if (this.radius > this.maxRadius - 1) this.markedForDeletion = true;
-    }
-    draw() {
-      ctx.save();
-      ctx.globalAlpha = 1 - this.radius / this.maxRadius;
-      ctx.beginPath();
-      ctx.fillStyle = this.color;
-      ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
+  function makeBurst(x,y,size) {
+    bursts.push({x,y,size,life:0});
+    for(let i=0;i<13;i++) particles.push({x,y,vx:rand(-3,3),vy:rand(-3,3),life:rand(250,520),max:520,size:rand(2,5)});
   }
-
-  function drawScore() {
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-    ctx.fillText('Score: ' + score, 32, 52);
-    ctx.fillStyle = '#38bdf8';
-    ctx.fillText('Score: ' + score, 30, 50);
-  }
-
-  function drawGameOver() {
-    ctx.save();
-    ctx.fillStyle = 'rgba(15, 17, 26, 0.85)';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#f1f5f9';
-    ctx.font = 'bold 50px system-ui, sans-serif';
-    ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2 - 40);
-    
-    ctx.fillStyle = '#38bdf8';
-    ctx.font = '28px system-ui, sans-serif';
-    ctx.fillText('Final Score: ' + score, canvas.width / 2, canvas.height / 2 + 10);
-    ctx.restore();
-
-    // Prevent duplicate restart buttons
-    if (!document.getElementById('restartButton')) {
-      const restartButton = document.createElement('button');
-      restartButton.textContent = 'Play Again';
-      restartButton.id = 'restartButton';
-      restartButton.onclick = restartGame;
-      document.body.appendChild(restartButton);
-    }
-  }
-
-  window.addEventListener('pointerdown', function(e) {
-    if (gameOver) return;
-    const rect = canvas.getBoundingClientRect();
-    const x = Math.floor((e.clientX - rect.left) * (canvas.width / rect.width));
-    const y = Math.floor((e.clientY - rect.top) * (canvas.height / rect.height));
-    if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) return;
-    const detectPixelColor = collisionCtx.getImageData(x, y, 1, 1);
-    const pc = detectPixelColor.data;
-    ravens.forEach(object => {
-      if (object.randomColors[0] === pc[0] && object.randomColors[1] === pc[1] && object.randomColors[2] === pc[2]) {
-        object.markedForDeletion = true;
-        score++;
-        explosions.push(new Explosion(object.x, object.y, object.width));
-      }
-    });
-  });
-
-  window.addEventListener('resize', function() {
-    const width = window.innerWidth;
-    const height = window.innerHeight;
-    canvas.width = collisionCanvas.width = width;
-    canvas.height = collisionCanvas.height = height;
-    ctx.font = Math.max(22, Math.min(40, width * 0.055)) + 'px system-ui, sans-serif';
-    ravens.forEach(raven => { raven.y = Math.min(raven.y, Math.max(0, height - raven.height)); });
-  });
-
-  function animate(timestamp) {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    collisionCtx.clearRect(0, 0, canvas.width, canvas.height);
-    
-    let deltatime = timestamp - lastTime;
-    lastTime = timestamp;
-    
-    timeToNextRaven += deltatime;
-    if (timeToNextRaven > ravenInterval) {
-      ravens.push(new Raven());
-      timeToNextRaven = 0;
-      ravens.sort(function(a, b) {
-        return a.width - b.width;
-      });
-    }
-
-    drawScore();
-    
-    [...particles, ...ravens, ...explosions].forEach(object => object.update(deltatime));
-    [...particles, ...ravens, ...explosions].forEach(object => object.draw());
-    
-    ravens = ravens.filter(object => !object.markedForDeletion);
-    explosions = explosions.filter(object => !object.markedForDeletion);
-    particles = particles.filter(object => !object.markedForDeletion);
-
-    if (!gameOver) {
-      requestAnimationFrame(animate);
+  function drawBurst(b) {
+    const alpha = Math.max(0, 1 - b.life / 420);
+    ctx.save(); ctx.globalAlpha = alpha;
+    if (boomImage.complete && boomImage.naturalWidth) {
+      const f = Math.min(5, Math.floor(b.life / 70));
+      ctx.drawImage(boomImage, f*200, 0, 200, 179, b.x-b.size*.3, b.y-b.size*.3, b.size*1.2, b.size*1.2);
     } else {
-      drawGameOver();
+      ctx.strokeStyle = '#b8f36b'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(b.x,b.y,12+b.life*.09,0,Math.PI*2); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  function shoot(e) {
+    if (!running || gameOver) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    for (let i=targets.length-1;i>=0;i--) {
+      const t=targets[i];
+      const padHit = Math.max(7, t.w*.07);
+      if (x>=t.x-padHit && x<=t.x+t.w+padHit && y>=t.y-padHit && y<=t.y+t.h+padHit) {
+        t.alive=false; score++; hits++; best=Math.max(best,score);
+        localStorage.setItem('shoot-enemy-best',String(best));
+        makeBurst(x,y,Math.max(t.w,t.h)*.65); playPop(); updateHud();
+        if (!hasPlayed) { hasPlayed=true; ui.hint.style.opacity='0'; }
+        return;
+      }
     }
   }
-
-  function restartGame() {
-    score = 0;
-    gameOver = false;
-    ravens = [];
-    explosions = [];
-    particles = [];
-    timeToNextRaven = 0;
-
-    const restartButton = document.getElementById('restartButton');
-    if (restartButton) {
-      restartButton.remove();
+  canvas.addEventListener('pointerdown', e => { e.preventDefault(); shoot(e); });
+  function pauseGame() {
+    if (gameOver) return;
+    running=!running; ui.pause.textContent=running?'Ⅱ':'▶';
+    ui.pause.setAttribute('aria-label',running?'Pause game':'Resume game');
+    if (running) { lastTime=performance.now(); requestAnimationFrame(loop); }
+    else {
+      ctx.save(); ctx.fillStyle='#07101b99'; ctx.fillRect(0,0,width,height);
+      ctx.fillStyle='#f1f5fb'; ctx.textAlign='center'; ctx.font='600 28px Space Grotesk, sans-serif'; ctx.fillText('PAUSED',width/2,height/2);
+      ctx.font='12px DM Mono, monospace'; ctx.fillStyle='#a9b8cc'; ctx.fillText('PRESS P OR PLAY TO RESUME',width/2,height/2+27); ctx.restore();
     }
-
-    lastTime = performance.now();
-    animate(lastTime);
   }
-
-  animate(0);
-});
+  function endGame() {
+    if (gameOver) return;
+    gameOver=true; running=false;
+    ui.final.textContent=pad(score); ui.overlay.hidden=false;
+    $('overlayTitle').textContent='Game over';
+    $('overlayMessage').textContent=missed>1?'Targets slipped past your defence. Ready to try again?':'A target got away. Ready for another run?';
+    $('overlayKicker').textContent='SESSION ENDED';
+    ui.pause.textContent='Ⅱ'; updateHud();
+  }
+  function startGame() {
+    score=0; hits=0; missed=0; targets=[]; particles=[]; bursts=[];
+    elapsed=0; spawnClock=0; gameOver=false; running=true; hasPlayed=false;
+    ui.overlay.hidden=true; ui.hint.style.opacity='1'; ui.pause.textContent='Ⅱ';
+    ui.pause.setAttribute('aria-label','Pause game'); updateHud();
+    lastTime=performance.now(); requestAnimationFrame(loop);
+  }
+  $('playAgainButton').addEventListener('click',startGame);
+  $('restartButton').addEventListener('click',startGame);
+  ui.pause.addEventListener('click',pauseGame);
+  window.addEventListener('keydown',e=>{
+    if (e.code==='Space' || e.key.toLowerCase()==='p') { e.preventDefault(); pauseGame(); }
+    if (e.key.toLowerCase()==='r') startGame();
+  });
+  function loop(now) {
+    if (!running || gameOver) return;
+    const dt=Math.min(40,Math.max(0,now-lastTime)); lastTime=now; elapsed+=dt; spawnClock+=dt;
+    ctx.clearRect(0,0,width,height);
+    const spawnEvery=Math.max(360,760-score*7);
+    if (spawnClock>spawnEvery) { targets.push(new Target()); spawnClock=0; }
+    targets.forEach(t=>t.update(dt)); targets=targets.filter(t=>t.alive);
+    targets.forEach(t=>t.draw());
+    particles.forEach(p=>{p.x+=p.vx*dt*.06;p.y+=p.vy*dt*.06;p.life-=dt;ctx.globalAlpha=Math.max(0,p.life/p.max);ctx.fillStyle='#b8f36b';ctx.beginPath();ctx.arc(p.x,p.y,p.size,0,Math.PI*2);ctx.fill();});
+    ctx.globalAlpha=1; particles=particles.filter(p=>p.life>0);
+    bursts.forEach(b=>{b.life+=dt;drawBurst(b);}); bursts=bursts.filter(b=>b.life<420);
+    if (running && !gameOver) requestAnimationFrame(loop);
+  }
+  resize(); updateHud(); lastTime=performance.now(); requestAnimationFrame(loop);
+})();
