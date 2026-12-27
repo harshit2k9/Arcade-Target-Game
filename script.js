@@ -161,9 +161,13 @@ window.addEventListener('load', function() {
     }
   }
 
-  window.addEventListener('click', function(e) {
+  window.addEventListener('pointerdown', function(e) {
     if (gameOver) return;
-    const detectPixelColor = collisionCtx.getImageData(e.clientX, e.clientY, 1, 1);
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.floor((e.clientX - rect.left) * (canvas.width / rect.width));
+    const y = Math.floor((e.clientY - rect.top) * (canvas.height / rect.height));
+    if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) return;
+    const detectPixelColor = collisionCtx.getImageData(x, y, 1, 1);
     const pc = detectPixelColor.data;
     ravens.forEach(object => {
       if (object.randomColors[0] === pc[0] && object.randomColors[1] === pc[1] && object.randomColors[2] === pc[2]) {
@@ -172,6 +176,15 @@ window.addEventListener('load', function() {
         explosions.push(new Explosion(object.x, object.y, object.width));
       }
     });
+  });
+
+  window.addEventListener('resize', function() {
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    canvas.width = collisionCanvas.width = width;
+    canvas.height = collisionCanvas.height = height;
+    ctx.font = Math.max(22, Math.min(40, width * 0.055)) + 'px system-ui, sans-serif';
+    ravens.forEach(raven => { raven.y = Math.min(raven.y, Math.max(0, height - raven.height)); });
   });
 
   function animate(timestamp) {
